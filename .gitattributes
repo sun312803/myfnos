@@ -1,0 +1,3 @@
+*.sh text eol=lf
+g18-spi-uboot/SHA256SUMS text eol=lf
+g18-spi-uboot/initrd/uInitrd binary
