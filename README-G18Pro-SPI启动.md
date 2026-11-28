@@ -59,7 +59,7 @@ BootROM（芯片内）
 | --- | --- | --- |
 | M.2 插槽 | PCIe 3.0 x2，`pcie@fe280000` | 复位脚 **GPIO4_C4**（高电平有效）；3.3V 供电使能 **GPIO0_D4**（高电平有效），上电后延时 5ms |
 | PCIe 3.0 PHY 供电 | 固定稳压（0.9V / 1.8V），常开 | 不需要配置 PMIC |
-| PCIe 2.0 x1 | `pcie@fe260000`，复位脚 GPIO3_C1 | 应该是接 Wi-Fi，启动用不到 |
+| PCIe 2.0 x1 | `pcie@fe260000`，复位脚 GPIO3_C1 | 接的是 **MT7615E** 无线网卡（实测），启动用不到，驱动见第 7 节 |
 | SPI 闪存 | SFC `spi@fe300000`，FSPI M0（GPIO1_C7、GPIO1_D0 ~ D4） | 设备树里声明了 `flash@0`，4 线读，25MHz。**板子出厂就焊着**，见下文 |
 | eMMC | `mmc@fe310000`，8bit，HS200 1.8V | 已损坏；引脚和 FSPI 不冲突 |
 | SD 卡 | `mmc@fe2b0000` | **关闭**，板子大概率没有 SD 卡槽 |
@@ -239,7 +239,45 @@ sudo ./make-nvme-img.sh <飞牛镜像.img> <新镜像.img> <输出目录>/uInitr
 3. 一两分钟后串口出现 `fnnas login:`，局域网里出现飞牛的网页 `http://<IP>:5666`。
 4. 系统分区只占了 3GB 多，硬盘剩下的空间在飞牛里新建存储空间使用。
 
-## 7. 故障排查与注意事项
+## 7. 无线网卡（MT7615E）
+
+### 7.1 情况
+
+- 板子的 PCIe 2.0 口上有一张 **MediaTek MT7615E**（`14c3:7615`，802.11ac 双频，即 WiFi 5）。设备树里型号写的是 “AX3000”，但实际不是 WiFi 6 网卡。
+- 飞牛 1.1.31 的内核有 `cfg80211`、`mac80211`，`/lib/firmware/mediatek/` 里也有 `mt7615_*.bin` 固件，但内核编译时**关掉了 `CONFIG_MT7615E`**。所以 `lspci` 能看到网卡，系统里却没有无线网卡。
+- 飞牛装好了同版本的 `linux-headers-6.18.18-trim`，板子上的 gcc 12.2.0 和编译内核用的是同一个版本，内核也没开模块签名，所以可以直接在板子上把驱动编成外部模块。
+
+### 7.2 安装
+
+把 `g18-spi-uboot/wifi/build-mt7615e.sh` 拷到飞牛上，用 root 运行（需要能上网）：
+
+```bash
+sudo ./build-mt7615e.sh
+```
+
+它会做这些事：
+
+1. 从 kernel.org 下载同版本内核源码（约 150MB），只解出 `mt76` 目录，放在 `/vol1/@wifi-build/`。
+2. 编译出 `mt76`、`mt76-connac-lib`、`mt7615-common`、`mt7615e` 4 个模块，去掉调试信息后装到 `/lib/modules/<内核版本>/updates/mt76/`，运行 `depmod`，以后开机自动加载。
+3. 安装 `wpasupplicant` 和 `iw`，加载驱动，重启 NetworkManager。
+
+成功后会出现无线网卡 `wlp1s0`。连接 WiFi：
+
+```bash
+sudo nmcli dev wifi list
+sudo nmcli dev wifi connect <SSID> password '<密码>'
+```
+
+实测（2026-11-28）：驱动和固件正常加载，2.4G、5G 都能扫描到网络。网卡还支持 AP 模式，要发热点需要另外装 `hostapd`。
+
+### 7.3 注意
+
+- **MAC 地址每次都变**：网卡 EEPROM 里没有 MAC（日志 `Invalid MAC address, using random address`），每次加载驱动都随机生成一个。需要固定的话，在连接上设置：`nmcli con modify <连接名> 802-11-wireless.cloned-mac-address <MAC>`。
+- **发射功率偏低**：没设置国家码时 `iw dev` 显示只有 6 dBm，可以用 `iw reg set CN` 设成中国。
+- **内核升级后要重装**：模块只适配当前内核版本，飞牛升级内核后重新运行一次脚本即可。
+- 运行 `depmod` 时会报 `fstatat(5, alternatives): No such file or directory`，不影响模块登记。
+
+## 8. 故障排查与注意事项
 
 | 现象 | 可能原因 | 怎么处理 |
 | --- | --- | --- |
